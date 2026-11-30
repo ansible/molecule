@@ -1351,3 +1351,22 @@ def test_boolean_with_default(input_value: object, default_value: bool, expected
         expected: The expected boolean result.
     """
     assert util.boolean(input_value, default=default_value) is expected
+
+
+def test_dict2args_converts_values_to_strings() -> None:  # noqa: D103
+    data: dict[str, str | float | bool] = {
+        "timeout": 30,
+        "force": True,
+        "skip": False,
+        "name": "a",
+        "foo_bar": 1.5,
+    }
+    assert util.dict2args(data) == [
+        "--foo-bar",
+        "1.5",
+        "--force",
+        "--name",
+        "a",
+        "--timeout",
+        "30",
+    ]
