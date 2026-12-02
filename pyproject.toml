@@ -76,7 +76,7 @@ dev = [
   "types-pexpect>=4.9.0.20250809",
   "types-pyyaml>=6.0.12.20250822",
 ]
-collection = ["pip>=2.20.3", "pytest-ansible>=26.2.0", "tox>=4.46.0", "tox-ansible>=26.2.1", "tox-extra>=2.2.0", "tox-uv>=1.32.1"]
+collection = ["pip>=2.20.3", "tox>=4.46.0", "tox-ansible>=26.11.1", "tox-extra>=2.2.0", "tox-uv>=1.32.1"]
 docs = ["linkchecker>=10.4.0", "mkdocs-ansible>=26.4.0"]
 lint = [
   "ansible-lint>=6.12.1",
@@ -534,7 +534,7 @@ commands = [
 ]
 deps = [
   "molecule-plugins[azure,containers,docker,ec2,gce,podman,vagrant]>=23",
-  "tox-ansible>=26.2.1",
+  "tox-ansible>=26.11.1",
   "uv",
 ]
 description = "Smoketest of combining all known to be maintained plugins (ecosystem)"
