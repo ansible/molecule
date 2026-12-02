@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import logging
 
+from subprocess import CalledProcessError
+
 import pytest
 
 from molecule import config
@@ -126,6 +128,7 @@ def test_shell_execute(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
 
         patched_run_command.assert_called_once_with(
             "patched-command",
+            env=_instance.env,
             debug=False,
             check=True,
             command_borders=True,
@@ -182,3 +185,63 @@ def test_dep_executes_catches_and_exits_return_code(patched_run_command, _instan
 
 def test_has_command_configured(_instance):  # type: ignore[no-untyped-def]  # noqa: ANN201, PT019, D103
     assert _instance._has_command_configured()
+
+
+def test_shell_execute_passes_dependency_env(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
+    patched_run_command,
+    _instance,  # noqa: PT019
+):
+    _instance._config.config_data["dependency"]["env"] = {"FOO": "bar"}
+    _instance._sh_command = "patched-command"
+    _instance.execute()
+
+    env = patched_run_command.call_args.kwargs["env"]
+    assert env["FOO"] == "bar"
+
+
+def test_shell_execute_retry_passes_dependency_env(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
+    mocker,
+    patched_run_command,
+    _instance,  # noqa: PT019
+):
+    _instance._config.config_data["dependency"]["env"] = {"FOO": "bar"}
+    _instance._sh_command = "patched-command"
+    mocker.patch("molecule.dependency.base.time.sleep")
+    patched_run_command.side_effect = [
+        CalledProcessError(1, "patched-command"),
+        patched_run_command.return_value,
+    ]
+    _instance.execute()
+
+    assert patched_run_command.call_count == 2  # noqa: PLR2004
+    for call in patched_run_command.call_args_list:
+        assert call.kwargs["env"]["FOO"] == "bar"
+
+
+def test_shell_execute_env_overrides_default_env(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
+    patched_run_command,
+    _instance,  # noqa: PT019
+):
+    key = "MOLECULE_SCENARIO_NAME"
+    _instance._config.config_data["dependency"]["env"] = {key: "from-dependency"}
+    _instance._sh_command = "patched-command"
+    _instance.execute()
+
+    assert patched_run_command.call_args.kwargs["env"][key] == "from-dependency"
+
+
+def test_shell_execute_does_not_print_environment(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
+    mocker,
+    patched_run_command,
+    _instance,  # noqa: PT019
+):
+    mocker.patch.object(
+        type(_instance._config),
+        "debug",
+        new_callable=mocker.PropertyMock,
+        return_value=True,
+    )
+    _instance._sh_command = "patched-command"
+    _instance.execute()
+
+    assert patched_run_command.call_args.kwargs["debug"] is False
