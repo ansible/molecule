@@ -1,0 +1,23 @@
+---
+name: ack update
+on:
+  workflow_run:
+    workflows: [ack]
+    types: [completed]
+
+concurrency:
+  group: ack-update-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  update:
+    if: github.event.workflow_run.event == 'pull_request'
+    uses: ansible/team-devtools/.github/workflows/ack-update.yml@1d4ddcdccc867ff21c1c19c45e1243c3a24c9c01 # AAP-103650
+    secrets:
+      BOT_PAT: ${{ secrets.BOT_PAT }}
+      ANSIBUDDY_BOT_PAT: ${{ secrets.ANSIBUDDY_BOT_PAT }}
