@@ -8,10 +8,15 @@ concurrency:
 
 on:
   merge_group:
+  # Requires a workflow-specific event policy; see ../ACK_WORKFLOW_POLICY.md.
   pull_request_target:
     types: [opened, labeled, unlabeled, synchronize]
 
 jobs:
   ack:
+    permissions:
+      checks: write
+      contents: write # release drafts
+      pull-requests: write # labels and bot auto-merge
     uses: ansible/team-devtools/.github/workflows/ack.yml@main
     secrets: inherit
