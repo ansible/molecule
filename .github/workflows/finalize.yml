@@ -7,7 +7,11 @@ on:
     types:
       - completed
 
-permissions: read-all
+permissions:
+  actions: read
+  checks: write
+  contents: read
+  pull-requests: read
 
 jobs:
   finalize:
@@ -15,11 +19,6 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
-    uses: ansible/team-devtools/.github/workflows/finalize.yml@main
-    with:
-      run-id: ${{ github.event.workflow_run.id }}
-      workflow-event: ${{ github.event.workflow_run.event }}
-      head-sha: ${{ github.event.workflow_run.head_sha }}
-      head-branch: ${{ github.event.workflow_run.head_branch }}
-      head-repository: ${{ github.event.workflow_run.head_repository.full_name }}
-    secrets: inherit
+    uses: ansible/team-devtools/.github/workflows/coverage.yml@1d4ddcdccc867ff21c1c19c45e1243c3a24c9c01 # AAP-103650
+    secrets:
+      CICD_ORG_SONAR_TOKEN_CICD_BOT: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT }}

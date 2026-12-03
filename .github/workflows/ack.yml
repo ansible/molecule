@@ -1,17 +1,18 @@
 ---
-# See https://github.com/ansible/team-devtools/blob/main/.github/workflows/ack.yml
 name: ack
+on:
+  pull_request:
+    types: [opened, reopened, edited, labeled, unlabeled, synchronize]
+  merge_group:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-on:
-  merge_group:
-  pull_request_target:
-    types: [opened, labeled, unlabeled, synchronize]
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   ack:
-    uses: ansible/team-devtools/.github/workflows/ack.yml@main
-    secrets: inherit
+    uses: ansible/team-devtools/.github/workflows/ack-check.yml@1d4ddcdccc867ff21c1c19c45e1243c3a24c9c01 # AAP-103650
