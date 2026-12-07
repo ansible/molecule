@@ -17,7 +17,9 @@ permissions:
 jobs:
   update:
     if: github.event.workflow_run.event == 'pull_request'
-    uses: ansible/team-devtools/.github/workflows/ack-update.yml@1d4ddcdccc867ff21c1c19c45e1243c3a24c9c01 # AAP-103650
+    uses: ansible/team-devtools/.github/workflows/ack-update.yml@5c301590627b226ba341527cecedaefb00f23bf4 # AAP-103650
+    with:
+      source-workflow: .github/workflows/ack.yml
     secrets:
       BOT_PAT: ${{ secrets.BOT_PAT }}
       ANSIBUDDY_BOT_PAT: ${{ secrets.ANSIBUDDY_BOT_PAT }}

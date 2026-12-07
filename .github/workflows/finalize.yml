@@ -19,6 +19,6 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
-    uses: ansible/team-devtools/.github/workflows/coverage.yml@1d4ddcdccc867ff21c1c19c45e1243c3a24c9c01 # AAP-103650
+    uses: ansible/team-devtools/.github/workflows/coverage.yml@5c301590627b226ba341527cecedaefb00f23bf4 # AAP-103650
     secrets:
       CICD_ORG_SONAR_TOKEN_CICD_BOT: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT }}
