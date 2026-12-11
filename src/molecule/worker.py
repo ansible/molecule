@@ -154,7 +154,12 @@ def _handle_reset(scenarios: Scenarios) -> None:
             "reset",
         )
         reset_log.info(f"Removing {scenario.ephemeral_directory}")
-        shutil.rmtree(scenario.ephemeral_directory)
+        # With shared_state, scenarios share one ephemeral directory, so an
+        # earlier scenario in this loop may already have removed it.
+        try:
+            shutil.rmtree(scenario.ephemeral_directory)
+        except FileNotFoundError:
+            reset_log.debug(f"{scenario.ephemeral_directory} already removed")
 
 
 def run_scenarios_parallel(
