@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import abc
 import collections
+import contextlib
 import copy
 import fnmatch
 import importlib
@@ -369,7 +370,8 @@ def _run_scenarios(
                 "reset",
                 f"Removing {scenario.ephemeral_directory}",
             )
-            shutil.rmtree(scenario.ephemeral_directory)
+            with contextlib.suppress(FileNotFoundError):
+                shutil.rmtree(scenario.ephemeral_directory)
             continue
         try:
             execute_scenario(scenario, shared_state=scenarios.shared_state)

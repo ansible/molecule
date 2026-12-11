@@ -267,7 +267,7 @@ def test_reset_processes_multiple_scenarios_fixed(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     common_patches: dict[str, Any],
-    patched_scenarios_factory: Any,  # noqa: ANN401
+    patched_scenarios_factory: Any,  # noqa: ANN401  # noqa: ANN401
 ) -> None:
     """Test that reset now processes ALL scenarios after the bug fix.
 
@@ -316,7 +316,7 @@ def test_reset_removes_ephemeral_directory(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     common_patches: dict[str, Any],
-    patched_scenarios_factory: Any,  # noqa: ANN401
+    patched_scenarios_factory: Any,  # noqa: ANN401  # noqa: ANN401
 ) -> None:
     """Test that reset command removes scenario ephemeral directories.
 
@@ -491,7 +491,7 @@ def test_reset_cleans_shared_directories_when_all_flag_used(
 def test_reset_does_not_clean_shared_without_all_flag(
     tmp_path: Path,
     common_patches: dict[str, Any],
-    patched_scenarios_factory: Any,  # noqa: ANN401
+    patched_scenarios_factory: Any,  # noqa: ANN401  # noqa: ANN401
 ) -> None:
     """Test that reset does NOT remove shared directories without --all flag.
 
@@ -516,3 +516,35 @@ def test_reset_does_not_clean_shared_without_all_flag(
 
     # Shared directory should NOT be removed when --all is not used
     assert str(tmp_path / "shared") not in removed_directories
+
+
+def test_reset_shared_ephemeral_directory_does_not_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    patched_scenarios_factory: Any,  # noqa: ANN401
+) -> None:
+    """Test that serial reset with shared ephemeral_directory does not raise FileNotFoundError.
+
+    Args:
+        tmp_path: Pytest fixture for temporary directory.
+        monkeypatch: Pytest fixture for patching attributes.
+        patched_scenarios_factory: Pytest fixture for creating scenarios.
+    """
+    shared_ephemeral = tmp_path / "shared_ephemeral"
+    shared_ephemeral.mkdir()
+
+    scenario_data = [
+        ("component", str(shared_ephemeral), str(shared_ephemeral)),
+        ("default", str(shared_ephemeral), str(shared_ephemeral)),
+    ]
+    scenarios = patched_scenarios_factory(scenario_data)
+
+    monkeypatch.setattr(
+        "molecule.command.base.execute_subcommand_default",
+        lambda *_args, **_kwargs: None,
+    )
+
+    command_args: CommandArgs = {"subcommand": "reset"}
+    _run_scenarios(scenarios, command_args, None)
+
+    assert not shared_ephemeral.exists()
