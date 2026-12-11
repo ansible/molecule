@@ -329,9 +329,8 @@ class Scenario:
         try:
             result = matrix[self.name][self.config.subcommand]
             if not isinstance(result, list):
-                raise RuntimeError(  # noqa: TRY003, TRY004
-                    "Unexpected sequence type {result}.",  # noqa: EM101
-                )
+                msg = f"Unexpected sequence type {result}."
+                raise RuntimeError(msg)  # noqa: TRY004
         except KeyError:
             pass
         return result
