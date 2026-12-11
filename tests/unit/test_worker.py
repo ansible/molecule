@@ -478,6 +478,31 @@ def test_parallel_reset_removes_ephemeral_dirs(
     assert not eph_dir.exists()
 
 
+def test_parallel_reset_shared_ephemeral_dir(
+    mocker: MockerFixture,
+    tmp_path: Path,
+) -> None:
+    """Reset does not fail when scenarios share one ephemeral directory.
+
+    Args:
+        mocker: Pytest mocker fixture.
+        tmp_path: Pytest temporary path fixture.
+    """
+    mocker.patch("molecule.worker.execute_subcommand_default", return_value=None)
+    _make_mock_pool(mocker)
+
+    scenarios = _make_mock_scenarios(["default", "component"])
+    eph_dir = tmp_path / "shared_ephemeral"
+    eph_dir.mkdir()
+    for scenario in scenarios.all:
+        scenario.ephemeral_directory = str(eph_dir)
+
+    command_args: CommandArgs = {"workers": 2, "subcommand": "reset"}
+    run_scenarios_parallel(scenarios, command_args, None, num_workers=2)
+
+    assert not eph_dir.exists()
+
+
 def test_parallel_worker_crash_handled(mocker: MockerFixture) -> None:
     """A future that raises an exception is handled gracefully.
 
