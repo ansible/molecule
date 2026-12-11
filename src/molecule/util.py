@@ -48,7 +48,7 @@ from molecule.exceptions import ConfigLoadError, MoleculeError
 
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, MutableMapping, Sequence
+    from collections.abc import Generator, Iterable, Mapping, MutableMapping, Sequence
     from io import TextIOWrapper
     from typing import Any, NoReturn, TypeVar
     from warnings import WarningMessage
@@ -660,7 +660,7 @@ def boolean(value: object, *, default: bool | None = None) -> bool:
     )
 
 
-def dict2args(data: MutableMapping[str, str | bool]) -> list[str]:
+def dict2args(data: Mapping[str, str | float | bool]) -> list[str]:
     """Convert a dictionary of options to command like arguments.
 
     Args:
@@ -677,7 +677,7 @@ def dict2args(data: MutableMapping[str, str | bool]) -> list[str]:
             result.append(f"{prefix}{k}".replace("_", "-"))
             if v is not True:
                 # { foo: True } should produce --foo without any values
-                result.append(v)
+                result.append(str(v) if isinstance(v, int | float) else v)
     return result
 
 
