@@ -47,7 +47,7 @@ class SideEffect(base.Base):
             action_args: Arguments for this command.
         """
         if self._config.provisioner:
-            if not self._config.provisioner.playbooks.side_effect:
+            if not action_args and not self._config.provisioner.playbooks.side_effect:
                 message = "Missing playbook"
                 note = f"Remove from {self._config.subcommand}_sequence to suppress"
                 self._config.scenario.results.add_completion(
