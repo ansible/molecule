@@ -100,3 +100,17 @@ def test_side_effect_execute_skips_when_playbook_not_configured(  # noqa: D103
     assert record.molecule_scenario == "default"
 
     assert not _patched_ansible_side_effect.called
+
+
+def test_side_effect_execute_with_playbook_args_without_default_playbook(  # noqa: D103
+    _patched_ansible_side_effect: Mock,  # noqa: PT019
+    config_instance: config.Config,
+) -> None:
+    # A sequence entry such as ``side_effect remove.yml`` must run the named
+    # playbook even when the scenario has no default ``side_effect.yml``.
+    assert not config_instance.provisioner.playbooks.side_effect  # type: ignore[union-attr]
+
+    se = side_effect.SideEffect(config_instance)
+    se.execute(["remove.yml"])
+
+    _patched_ansible_side_effect.assert_called_once_with(["remove.yml"])
