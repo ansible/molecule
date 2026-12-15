@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import click
+import yaml
 
 from ansible_compat.ports import cache, cached_property
 
@@ -565,22 +566,19 @@ class Config:
         # Step 2: Load all user config files into a list of tuples (filename, config)
         user_config_files: list[tuple[str, dict[str, Any]]] = []
 
-        # Load base configs
-        base_configs = filter(os.path.exists, self.args.get("base_config", []))
-        for base_config in base_configs:
-            with open(base_config) as stream:  # noqa: PTH123
-                s = stream.read()
-                interpolated_config = self._interpolate(s, env, keep_string)
-                config_data = util.safe_load(interpolated_config, base_config)
-                user_config_files.append((base_config, config_data))
-
-        # Load molecule.yml
+        # Retain the source of the winning command until dependency.env is merged.
+        command_source = ""
+        files = list(filter(os.path.exists, self.args.get("base_config", [])))
         if self.molecule_file:
-            with open(self.molecule_file) as stream:  # noqa: PTH123
-                s = stream.read()
-                interpolated_config = self._interpolate(s, env, keep_string)
-                config_data = util.safe_load(interpolated_config, self.molecule_file)
-                user_config_files.append((self.molecule_file, config_data))
+            files.append(self.molecule_file)
+        for filename in files:
+            source = Path(filename).read_text()
+            interpolated_config = self._interpolate(source, env, keep_string)
+            config_data = util.safe_load(interpolated_config, filename)
+            user_config_files.append((filename, config_data))
+            dependency = config_data.get("dependency")
+            if isinstance(dependency, dict) and "command" in dependency:
+                command_source = source
 
         # Step 3: Debug log legacy keys that will be migrated
         legacy_keys = ["ansible_args", "config_options", "env", "playbooks"]
@@ -599,6 +597,9 @@ class Config:
         for _file_name, config_data in user_config_files:
             merged_user_config = util.merge_dicts(merged_user_config, config_data)
 
+        if command_source and keep_string is None:
+            self._interpolate_dependency_command(merged_user_config, command_source, env)
+
         # Step 5: Migrate user config (legacy keys -> new ansible section)
         migrated_user_config = self._migrate_user_config(merged_user_config)
 
@@ -607,6 +608,35 @@ class Config:
             defaults,
             cast("ConfigData", migrated_user_config),
         )
+
+    def _interpolate_dependency_command(
+        self,
+        config: dict[str, Any],
+        source: str,
+        env: MutableMapping[str, str],
+    ) -> None:
+        """Resolve shell command variables without exposing dependency.env to other settings."""
+        dependency = config.get("dependency")
+        if not isinstance(dependency, dict) or dependency.get("name") != "shell":
+            return
+        overrides = dependency.get("env")
+        if not isinstance(overrides, dict) or not overrides:
+            return
+
+        # The original template preserves escaped dollars and variables already
+        # consumed by normal interpolation. Some files only become YAML afterwards.
+        try:
+            raw = yaml.safe_load(source)
+        except yaml.YAMLError:
+            return
+        original = raw.get("dependency") if isinstance(raw, dict) else None
+        command = original.get("command") if isinstance(original, dict) else None
+        if isinstance(command, str) and "$" in command:
+            mapping = {**env, **{key: str(value) for key, value in overrides.items()}}
+            dependency["command"] = interpolation.TemplateWithDefaults(command).substitute(
+                mapping,
+                None,
+            )
 
     def _get_ansible_key_mapping(self, legacy_key: str) -> str:
         """Map legacy provisioner keys to their ansible section equivalents.

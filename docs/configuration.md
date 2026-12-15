@@ -320,6 +320,11 @@ dependency:
     FOO: bar
 ```
 
+For shell dependencies, `command` can also reference variables from
+`dependency.env` using `${FOO}`. These values take precedence over the
+process environment for this command only. Keep sensitive values in the
+environment because the command itself can appear in logs.
+
 ## Scenario
 
 Molecule treats scenarios as a first-class citizens, with a top-level
