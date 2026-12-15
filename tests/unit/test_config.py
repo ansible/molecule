@@ -338,20 +338,25 @@ def test_get_config_with_multiple_base_configs(  # noqa: D103
     assert result["foo2"] == "bar2"  # type: ignore[typeddict-item]
 
 
+@pytest.mark.parametrize(
+    "env_source",
+    (
+        "  env:\n    TEST_ENV_VAR: local\n",
+        "  env: {TEST_ENV_VAR: ${VALUE}}\n",
+    ),
+)
 def test_shell_command_uses_scenario_dependency_env(
+    env_source: str,
     config_instance: config.Config,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Resolve a variable defined only in the scenario's dependency environment."""
     monkeypatch.delenv("TEST_ENV_VAR", raising=False)
+    monkeypatch.setenv("VALUE", "local")
     scenario_file = tmp_path / "molecule.yml"
     scenario_file.write_text(
-        "dependency:\n"
-        "  name: shell\n"
-        '  command: "echo ${TEST_ENV_VAR}"\n'
-        "  env:\n"
-        "    TEST_ENV_VAR: local\n",
+        f'dependency:\n  name: shell\n  command: "echo ${{TEST_ENV_VAR}}"\n{env_source}',
     )
     config_instance.molecule_file = str(scenario_file)
 
@@ -365,12 +370,13 @@ def test_shell_command_uses_merged_dependency_env(
 ) -> None:
     """Apply dependency overrides to the command only, preserving escaped dollars."""
     monkeypatch.setenv("SCOPE", "outer")
+    monkeypatch.setenv("ESCAPE", r"one\ntwo")
     monkeypatch.delenv("ONLY_LOCAL", raising=False)
     base = tmp_path / "base.yml"
     base.write_text(
         "dependency:\n"
         "  name: shell\n"
-        '  command: "echo ${ONLY_LOCAL} $SCOPE $$SCOPE ${ABSENT-fallback}"\n'
+        '  command: "echo ${ONLY_LOCAL} $SCOPE $$SCOPE ${ABSENT-fallback} ${ESCAPE}"\n'
         "  env:\n"
         "    SCOPE: base\n",
     )
@@ -388,7 +394,7 @@ def test_shell_command_uses_merged_dependency_env(
 
     result = config_instance._reget_config()
 
-    assert result["dependency"]["command"] == "echo value inner $SCOPE fallback"
+    assert result["dependency"]["command"] == "echo value inner $SCOPE fallback one\ntwo"
     assert result["scenario"]["name"] == "outer"
 
 

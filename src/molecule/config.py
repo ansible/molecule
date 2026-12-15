@@ -623,20 +623,28 @@ class Config:
         if not isinstance(overrides, dict) or not overrides:
             return
 
-        # The original template preserves escaped dollars and variables already
-        # consumed by normal interpolation. Some files only become YAML afterwards.
+        # Interpolate ordinary variables before YAML parsing, including in flow
+        # mappings. Use placeholders for dependency values so they cannot change
+        # the YAML structure or be interpolated a second time.
+        mapping = dict(env)
+        replacements: dict[str, str] = {}
+        for key, value in overrides.items():
+            token = f"dependency_{uuid4().hex}" if value != "" else ""
+            mapping[key] = token
+            if token:
+                replacements[token] = str(value)
+
+        masked = interpolation.TemplateWithDefaults(source).substitute(mapping, None)
         try:
-            raw = yaml.safe_load(source)
+            raw = yaml.safe_load(masked)
         except yaml.YAMLError:
             return
         original = raw.get("dependency") if isinstance(raw, dict) else None
         command = original.get("command") if isinstance(original, dict) else None
-        if isinstance(command, str) and "$" in command:
-            mapping = {**env, **{key: str(value) for key, value in overrides.items()}}
-            dependency["command"] = interpolation.TemplateWithDefaults(command).substitute(
-                mapping,
-                None,
-            )
+        if isinstance(command, str):
+            for token, value in replacements.items():
+                command = command.replace(token, value)
+            dependency["command"] = command
 
     def _get_ansible_key_mapping(self, legacy_key: str) -> str:
         """Map legacy provisioner keys to their ansible section equivalents.
