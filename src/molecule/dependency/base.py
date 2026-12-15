@@ -75,7 +75,8 @@ class Base(abc.ABC):
         try:
             self._config.app.run_command(
                 self._sh_command,
-                debug=self._config.debug,
+                env=self.env,
+                debug=False,
                 check=True,
                 command_borders=self._config.command_borders,
             )
@@ -97,7 +98,8 @@ class Base(abc.ABC):
             try:
                 self._config.app.run_command(
                     self._sh_command,
-                    debug=self._config.debug,
+                    env=self.env,
+                    debug=False,
                     check=True,
                     command_borders=self._config.command_borders,
                 )
