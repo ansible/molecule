@@ -26,6 +26,7 @@ from __future__ import annotations
 import binascii
 import logging
 import os
+import sys
 import tempfile
 
 from pathlib import Path
@@ -914,6 +915,10 @@ def test_lookup_config_file_found_in_cwd_without_vcs(
     config_file.write_text("config: project")
     subdir = project / "sub"
     subdir.mkdir()
+    # ancestor walk requires trusted (not group-writable) dirs: do not depend on the umask
+    for trusted in (project, config_file.parent.parent, config_file.parent):
+        trusted.chmod(0o755)
+    config_file.chmod(0o644)
     util.get_collection_metadata.cache_clear()
 
     for cwd in (project, subdir):
@@ -1021,32 +1026,54 @@ def test_lookup_config_file_collection_beats_symlinked_home_without_vcs(
 def _fake_stat_for(
     monkeypatch: pytest.MonkeyPatch,
     overrides: dict[Path, tuple[int, int]],
+    *,
+    gid: int = 1000,
 ) -> None:
     """Make Path.stat report (mode, uid) for given directories and pretend uid is 1000.
 
-    The .config and .config/molecule subdirectories of each given directory are reported as
-    trusted (0o755, uid 1000) unless listed explicitly.
+    The .config and .config/molecule subdirectories and the config file of each given
+    directory are reported as trusted (0o755/0o644, uid 1000) unless listed explicitly.
 
     Args:
         monkeypatch: pytest fixture for patching.
         overrides: Mapping of directory to (st_mode, st_uid).
+        gid: Group id reported for every overridden entry.
     """
     real_stat = Path.stat
     overrides = {
         **{
-            sub: (0o40755, 1000)
+            sub: (0o100644 if sub.name == "config.yml" else 0o40755, 1000)
             for directory in overrides
-            for sub in (directory / ".config", directory / ".config" / "molecule")
+            for sub in (
+                directory / ".config",
+                directory / ".config" / "molecule",
+                directory / ".config" / "molecule" / "config.yml",
+            )
         },
         **overrides,
     }
 
     def fake_stat(self: Path, **kwargs: object) -> object:
         if self in overrides:
+            real_stat(self)  # a missing entry must stay missing (is_file uses Path.stat)
             mode, uid = overrides[self]
-            return SimpleNamespace(st_mode=mode, st_uid=uid)
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
         return real_stat(self, **kwargs)  # type: ignore[arg-type]
 
+    # by default the group is shared with another user, so group-write is never trusted
+    monkeypatch.setitem(
+        sys.modules,
+        "grp",
+        SimpleNamespace(getgrgid=lambda _gid: SimpleNamespace(gr_mem=["me", "other"])),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "pwd",
+        SimpleNamespace(
+            getpwuid=lambda _uid: SimpleNamespace(pw_name="me"),
+            getpwall=list,
+        ),
+    )
     monkeypatch.setattr("molecule.util.os.getuid", lambda: 1000, raising=False)
     monkeypatch.setattr(Path, "stat", fake_stat)
 
@@ -1153,6 +1180,124 @@ def test_lookup_config_file_skips_ancestor_with_untrusted_config_subtree(
     )
     assert util.lookup_config_file(filename) == str(shared / filename)
     (shared / filename).unlink()
+    assert util.lookup_config_file(filename) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "uid", "expected_shared"),
+    (
+        pytest.param(0o100664, 1000, False, id="file-group-writable"),
+        pytest.param(0o100666, 1000, False, id="file-world-writable"),
+        pytest.param(0o100644, 4242, False, id="file-foreign-owned"),
+        pytest.param(0o100644, 1000, True, id="file-trusted-own"),
+        pytest.param(0o100644, 0, True, id="file-trusted-root"),
+    ),
+)
+def test_lookup_config_file_skips_ancestor_with_untrusted_config_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: int,
+    uid: int,
+    expected_shared: bool,  # noqa: FBT001
+) -> None:
+    """Test an ancestor config file writable by others or foreign-owned is skipped.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        mode: st_mode reported for the nearer ancestor's config file.
+        uid: Owner reported for that file.
+        expected_shared: Whether the file is accepted (else the one higher up is found).
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o40755, 1000), project / filename: (mode, uid)},
+    )
+    expected = project if expected_shared else shared
+    assert util.lookup_config_file(filename) == str(expected / filename)
+
+
+def test_lookup_config_file_cwd_config_file_mode_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test the config file in cwd is used regardless of its mode (user chose to run there).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    _shared, _project, cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (cwd / filename).parent.mkdir(parents=True)
+    (cwd / filename).write_text("config: cwd")
+    _fake_stat_for(monkeypatch, {cwd: (0o40755, 1000), cwd / filename: (0o100666, 4242)})
+    assert util.lookup_config_file(filename) == str(cwd / filename)
+
+
+@pytest.mark.parametrize(
+    ("members", "primary_users", "expected_private"),
+    (
+        pytest.param([], [], True, id="empty-group"),
+        pytest.param(["me"], [], True, id="only-me"),
+        pytest.param(["me", "other"], [], False, id="other-member"),
+        pytest.param([], ["other"], False, id="other-primary-user"),
+    ),
+)
+def test_lookup_config_file_private_group_writable_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    members: list[str],
+    primary_users: list[str],
+    expected_private: bool,  # noqa: FBT001
+) -> None:
+    """Test group-writable (0o775/0o664) entries are trusted only for private groups (umask 002).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        members: Supplementary members of the group.
+        primary_users: Other users having the group as primary group.
+        expected_private: Whether the project's config is found (else the walk stops at project).
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {
+            project: (0o40775, 1000),
+            shared: (0o40755, 1000),
+            project / ".config": (0o40775, 1000),
+            project / ".config" / "molecule": (0o40775, 1000),
+            project / filename: (0o100664, 1000),
+        },
+    )
+    fake_grp = SimpleNamespace(getgrgid=lambda _gid: SimpleNamespace(gr_mem=members))
+    fake_pwd = SimpleNamespace(
+        getpwuid=lambda _uid: SimpleNamespace(pw_name="me"),
+        getpwall=lambda: [
+            SimpleNamespace(pw_name=name, pw_gid=1000) for name in ["me", *primary_users]
+        ],
+    )
+    monkeypatch.setitem(sys.modules, "grp", fake_grp)
+    monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
+    # an untrusted (shared-group-writable) project directory stops the walk entirely
+    expected = str(project / filename) if expected_private else None
+    assert util.lookup_config_file(filename) == expected
+
+
+def test_lookup_config_file_group_writable_without_grp_module_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test group-writable entries are untrusted when group info is unavailable.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(monkeypatch, {project: (0o40775, 1000), shared: (0o40755, 1000)})
+    monkeypatch.setitem(sys.modules, "grp", None)  # makes "import grp" raise ImportError
     assert util.lookup_config_file(filename) is None
 
 
