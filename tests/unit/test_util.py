@@ -29,6 +29,7 @@ import os
 import tempfile
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -1015,6 +1016,131 @@ def test_lookup_config_file_collection_beats_symlinked_home_without_vcs(
     util.get_collection_metadata.cache_clear()
 
     assert util.lookup_config_file(filename) == str(collection_config)
+
+
+def _fake_stat_for(
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[Path, tuple[int, int]],
+) -> None:
+    """Make Path.stat report (mode, uid) for given directories and pretend uid is 1000.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        overrides: Mapping of directory to (st_mode, st_uid).
+    """
+    real_stat = Path.stat
+
+    def fake_stat(self: Path, **kwargs: object) -> object:
+        if self in overrides:
+            mode, uid = overrides[self]
+            return SimpleNamespace(st_mode=mode, st_uid=uid)
+        return real_stat(self, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("molecule.util.os.getuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+
+def _setup_ancestor_walk(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, str]:
+    """Create tmp_path/shared/project/sub with config in shared and project.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+
+    Returns:
+        Tuple of shared dir, project dir, cwd and config filename.
+    """
+    filename = ".config/molecule/config.yml"
+    shared = tmp_path / "shared"
+    project = shared / "project"
+    cwd = project / "sub"
+    cwd.mkdir(parents=True)
+    for directory in (shared, project):
+        (directory / filename).parent.mkdir(parents=True)
+        (directory / filename).write_text(f"config: {directory.name}")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: tmp_path / "nohome")
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+    monkeypatch.setattr("molecule.util.get_collection_metadata", lambda: (None, None))
+    monkeypatch.chdir(cwd)
+    return shared, project, cwd, filename
+
+
+@pytest.mark.parametrize(
+    ("mode", "uid", "expected"),
+    (
+        pytest.param(0o40777, 1000, "project", id="world-writable"),
+        pytest.param(0o40755, 4242, "project", id="foreign-owned"),
+        pytest.param(0o40755, 1000, "shared", id="trusted-own"),
+        pytest.param(0o40755, 0, "shared", id="trusted-root"),
+    ),
+)
+def test_lookup_config_file_skips_untrusted_ancestors(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: int,
+    uid: int,
+    expected: str,
+) -> None:
+    """Test the ancestor walk stops at world-writable or foreign-owned ancestors.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        mode: st_mode reported for the nearer ancestor's parent (shared).
+        uid: Owner reported for shared.
+        expected: Name of the directory whose config must be found after removing project's.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (project / filename).unlink()
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (mode, uid)},
+    )
+    found = util.lookup_config_file(filename)
+    if expected == "shared":
+        assert found == str(shared / filename)
+    else:
+        assert found is None
+
+
+def test_lookup_config_file_untrusted_ancestor_blocks_those_above(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test a trusted ancestor is found while an untrusted one above it is not.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o41777, 4242)},
+    )
+    assert util.lookup_config_file(filename) == str(project / filename)
+    (project / filename).unlink()
+    assert util.lookup_config_file(filename) is None
+
+
+def test_lookup_config_file_cwd_always_searched(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test cwd is searched even when it looks untrusted (the user chose to run there).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    _shared, _project, cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (cwd / filename).parent.mkdir(parents=True)
+    (cwd / filename).write_text("config: cwd")
+    _fake_stat_for(monkeypatch, {cwd: (0o40777, 4242)})
+    assert util.lookup_config_file(filename) == str(cwd / filename)
 
 
 def test_lookup_config_file_search_priority_vcs_root_wins(

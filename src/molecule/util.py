@@ -25,6 +25,7 @@ import fnmatch
 import logging
 import os
 import re
+import stat
 import sys
 import tempfile
 
@@ -591,6 +592,28 @@ def find_vcs_root(
     return default
 
 
+def _is_trusted_config_dir(directory: Path) -> bool:
+    """Tell whether a directory is safe to read project config from.
+
+    A directory is trusted when it is not world-writable and is owned by the
+    current user or root. Without POSIX ownership information (Windows) every
+    directory is trusted, preserving the previous behavior.
+
+    Args:
+        directory: Directory to check.
+
+    Returns:
+        False if another local user could have planted files in the directory.
+    """
+    if not hasattr(os, "getuid"):
+        return True
+    try:
+        info = directory.stat()
+    except OSError:
+        return False
+    return not info.st_mode & stat.S_IWOTH and info.st_uid in (os.getuid(), 0)
+
+
 def lookup_config_file(filename: str) -> str | None:
     """Return config file PATH.
 
@@ -611,6 +634,9 @@ def lookup_config_file(filename: str) -> str | None:
     # current working directory and its ancestors (up to the VCS root if any),
     # so projects without a VCS directory are still supported. The home directory
     # is left to the final fallback so the collection config keeps precedence.
+    # cwd is always searched (the user chose to run there), but the walk stops at the
+    # first ancestor that is world-writable or owned by another user (e.g. /tmp), so
+    # config planted by another local user is never picked up.
     home = Path.home()
     # compare resolved paths: HOME may be spelled through a symlink while cwd is physical
     resolved_home = home.resolve()
@@ -618,6 +644,8 @@ def lookup_config_file(filename: str) -> str | None:
     cwd = Path.cwd()
     for directory in (cwd, *cwd.parents):
         if directory.resolve() == resolved_home and directory.resolve() != resolved_root:
+            break
+        if directory != cwd and not _is_trusted_config_dir(directory):
             break
         search_paths.append(directory / filename)
         if resolved_root and directory.resolve() == resolved_root:
