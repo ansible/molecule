@@ -892,6 +892,64 @@ def test_lookup_config_file_found_in_home_directory(
     assert "Found config file" in caplog.text
 
 
+def test_lookup_config_file_found_in_cwd_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test lookup_config_file finds project config in cwd when there is no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    project = tmp_path / "project"
+    config_file = project / ".config" / "molecule" / "config.yml"
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text("config: project")
+    subdir = project / "sub"
+    subdir.mkdir()
+    util.get_collection_metadata.cache_clear()
+
+    for cwd in (project, subdir):
+        monkeypatch.chdir(cwd)
+        assert util.lookup_config_file(".config/molecule/config.yml") == str(config_file)
+
+
+def test_lookup_config_file_cwd_beats_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test project config takes precedence over home config, home is the fallback.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    fake_home = tmp_path / "home"
+    home_config = fake_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    util.get_collection_metadata.cache_clear()
+    assert util.lookup_config_file(filename) == str(home_config)
+
+    project_config = project / filename
+    project_config.parent.mkdir(parents=True)
+    project_config.write_text("config: project")
+    assert util.lookup_config_file(filename) == str(project_config)
+
+
 def test_lookup_config_file_search_priority_vcs_root_wins(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

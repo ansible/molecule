@@ -600,8 +600,21 @@ def lookup_config_file(filename: str) -> str | None:
     Returns:
         Path to config file or None if not found.
     """
-    # project root
-    search_paths = [Path(find_vcs_root(default="~")) / filename]
+    search_paths: list[Path] = []
+
+    # project root (VCS root)
+    vcs_root = find_vcs_root(default="")
+    root = Path(vcs_root).expanduser() if vcs_root else None
+    if root:
+        search_paths.append(root / filename)
+
+    # current working directory and its ancestors (up to the VCS root if any),
+    # so projects without a VCS directory are still supported
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        search_paths.append(directory / filename)
+        if directory == root:
+            break
 
     # collection path
     collection_dir, _ = get_collection_metadata()
