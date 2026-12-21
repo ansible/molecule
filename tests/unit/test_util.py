@@ -1024,11 +1024,22 @@ def _fake_stat_for(
 ) -> None:
     """Make Path.stat report (mode, uid) for given directories and pretend uid is 1000.
 
+    The .config and .config/molecule subdirectories of each given directory are reported as
+    trusted (0o755, uid 1000) unless listed explicitly.
+
     Args:
         monkeypatch: pytest fixture for patching.
         overrides: Mapping of directory to (st_mode, st_uid).
     """
     real_stat = Path.stat
+    overrides = {
+        **{
+            sub: (0o40755, 1000)
+            for directory in overrides
+            for sub in (directory / ".config", directory / ".config" / "molecule")
+        },
+        **overrides,
+    }
 
     def fake_stat(self: Path, **kwargs: object) -> object:
         if self in overrides:
@@ -1072,6 +1083,7 @@ def _setup_ancestor_walk(
     ("mode", "uid", "expected"),
     (
         pytest.param(0o40777, 1000, "project", id="world-writable"),
+        pytest.param(0o40775, 1000, "project", id="group-writable"),
         pytest.param(0o40755, 4242, "project", id="foreign-owned"),
         pytest.param(0o40755, 1000, "shared", id="trusted-own"),
         pytest.param(0o40755, 0, "shared", id="trusted-root"),
@@ -1104,6 +1116,44 @@ def test_lookup_config_file_skips_untrusted_ancestors(
         assert found == str(shared / filename)
     else:
         assert found is None
+
+
+@pytest.mark.parametrize(
+    ("subdir", "mode", "uid"),
+    (
+        pytest.param(".config", 0o40775, 1000, id="config-group-writable"),
+        pytest.param(".config", 0o40777, 1000, id="config-world-writable"),
+        pytest.param(".config", 0o40755, 4242, id="config-foreign-owned"),
+        pytest.param(".config/molecule", 0o40775, 1000, id="molecule-group-writable"),
+        pytest.param(".config/molecule", 0o40755, 4242, id="molecule-foreign-owned"),
+    ),
+)
+def test_lookup_config_file_skips_ancestor_with_untrusted_config_subtree(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    subdir: str,
+    mode: int,
+    uid: int,
+) -> None:
+    """Test a trusted ancestor is skipped when its .config subtree is writable by others.
+
+    The walk continues, so a trusted ancestor higher up is still found.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        subdir: Subdirectory of project reported as untrusted.
+        mode: st_mode reported for the subdirectory.
+        uid: Owner reported for the subdirectory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o40755, 1000), project / subdir: (mode, uid)},
+    )
+    assert util.lookup_config_file(filename) == str(shared / filename)
+    (shared / filename).unlink()
+    assert util.lookup_config_file(filename) is None
 
 
 def test_lookup_config_file_untrusted_ancestor_blocks_those_above(
@@ -1141,6 +1191,21 @@ def test_lookup_config_file_cwd_always_searched(
     (cwd / filename).write_text("config: cwd")
     _fake_stat_for(monkeypatch, {cwd: (0o40777, 4242)})
     assert util.lookup_config_file(filename) == str(cwd / filename)
+
+
+def test_lookup_config_file_trusted_ancestor_precedence_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test the nearest trusted ancestor still wins over farther ones.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(monkeypatch, {project: (0o40755, 1000), shared: (0o40755, 1000)})
+    assert util.lookup_config_file(filename) == str(project / filename)
 
 
 def test_lookup_config_file_search_priority_vcs_root_wins(

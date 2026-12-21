@@ -595,8 +595,8 @@ def find_vcs_root(
 def _is_trusted_config_dir(directory: Path) -> bool:
     """Tell whether a directory is safe to read project config from.
 
-    A directory is trusted when it is not world-writable and is owned by the
-    current user or root. Without POSIX ownership information (Windows) every
+    A directory is trusted when it is neither group- nor world-writable and is
+    owned by the current user or root. Without POSIX ownership information (Windows) every
     directory is trusted, preserving the previous behavior.
 
     Args:
@@ -611,7 +611,25 @@ def _is_trusted_config_dir(directory: Path) -> bool:
         info = directory.stat()
     except OSError:
         return False
-    return not info.st_mode & stat.S_IWOTH and info.st_uid in (os.getuid(), 0)
+    return not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and info.st_uid in (os.getuid(), 0)
+
+
+def _is_trusted_config_path(directory: Path, filename: str) -> bool:
+    """Tell whether every directory leading from a directory to a config file is trusted.
+
+    Args:
+        directory: Directory the config file name is relative to.
+        filename: Config file name, possibly with subdirectories.
+
+    Returns:
+        False if any intermediate directory (e.g. .config, .config/molecule) is untrusted.
+    """
+    current = directory
+    for part in Path(filename).parent.parts:
+        current /= part
+        if not _is_trusted_config_dir(current):
+            return False
+    return True
 
 
 def lookup_config_file(filename: str) -> str | None:
@@ -635,8 +653,9 @@ def lookup_config_file(filename: str) -> str | None:
     # so projects without a VCS directory are still supported. The home directory
     # is left to the final fallback so the collection config keeps precedence.
     # cwd is always searched (the user chose to run there), but the walk stops at the
-    # first ancestor that is world-writable or owned by another user (e.g. /tmp), so
-    # config planted by another local user is never picked up.
+    # first ancestor that is group/world-writable or owned by another user (e.g. /tmp),
+    # and ancestor candidates whose own subdirectories (e.g. .config/molecule) are
+    # untrusted are skipped, so config planted by another local user is never picked up.
     home = Path.home()
     # compare resolved paths: HOME may be spelled through a symlink while cwd is physical
     resolved_home = home.resolve()
@@ -647,7 +666,8 @@ def lookup_config_file(filename: str) -> str | None:
             break
         if directory != cwd and not _is_trusted_config_dir(directory):
             break
-        search_paths.append(directory / filename)
+        if directory == cwd or _is_trusted_config_path(directory, filename):
+            search_paths.append(directory / filename)
         if resolved_root and directory.resolve() == resolved_root:
             break
 
