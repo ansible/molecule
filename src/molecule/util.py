@@ -612,12 +612,15 @@ def lookup_config_file(filename: str) -> str | None:
     # so projects without a VCS directory are still supported. The home directory
     # is left to the final fallback so the collection config keeps precedence.
     home = Path.home()
+    # compare resolved paths: HOME may be spelled through a symlink while cwd is physical
+    resolved_home = home.resolve()
+    resolved_root = root.resolve() if root else None
     cwd = Path.cwd()
     for directory in (cwd, *cwd.parents):
-        if directory == home and directory != root:
+        if directory.resolve() == resolved_home and directory.resolve() != resolved_root:
             break
         search_paths.append(directory / filename)
-        if directory == root:
+        if resolved_root and directory.resolve() == resolved_root:
             break
 
     # collection path

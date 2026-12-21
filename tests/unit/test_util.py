@@ -981,6 +981,42 @@ def test_lookup_config_file_collection_beats_home_without_vcs(
     assert util.lookup_config_file(filename) == str(collection_config)
 
 
+def test_lookup_config_file_collection_beats_symlinked_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test collection config beats home config when HOME is a symlink, no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    real_home = tmp_path / "real_home"
+    home_config = real_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    linked_home = tmp_path / "linked_home"
+    try:
+        linked_home.symlink_to(real_home, target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover
+        pytest.skip("symlinks are not available on this platform")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: linked_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    collection_root = real_home / "collection"
+    collection_config = collection_root / "extensions" / "molecule" / "config.yml"
+    collection_config.parent.mkdir(parents=True)
+    collection_config.write_text("config: collection")
+    (collection_root / "galaxy.yml").write_text(
+        yaml.dump({"name": "test_collection", "namespace": "test_namespace"}),
+    )
+    monkeypatch.chdir(collection_root)
+    util.get_collection_metadata.cache_clear()
+
+    assert util.lookup_config_file(filename) == str(collection_config)
+
+
 def test_lookup_config_file_search_priority_vcs_root_wins(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
