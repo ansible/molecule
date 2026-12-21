@@ -609,9 +609,13 @@ def lookup_config_file(filename: str) -> str | None:
         search_paths.append(root / filename)
 
     # current working directory and its ancestors (up to the VCS root if any),
-    # so projects without a VCS directory are still supported
+    # so projects without a VCS directory are still supported. The home directory
+    # is left to the final fallback so the collection config keeps precedence.
+    home = Path.home()
     cwd = Path.cwd()
     for directory in (cwd, *cwd.parents):
+        if directory == home and directory != root:
+            break
         search_paths.append(directory / filename)
         if directory == root:
             break
@@ -622,7 +626,7 @@ def lookup_config_file(filename: str) -> str | None:
         search_paths.append(Path(collection_dir / MOLECULE_COLLECTION_ROOT / Path(filename).name))
 
     # home directory
-    search_paths.append(Path.home() / filename)
+    search_paths.append(home / filename)
 
     for path in search_paths:
         if path.is_file():

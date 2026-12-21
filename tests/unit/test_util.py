@@ -841,7 +841,7 @@ def test_lookup_config_file_found_in_collection_extensions(
     monkeypatch.chdir(collection_root)
 
     # Mock find_vcs_root to return empty (no VCS root)
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Clear caches
     util.get_collection_metadata.cache_clear()
@@ -876,7 +876,7 @@ def test_lookup_config_file_found_in_home_directory(
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Mock find_vcs_root to return empty (no VCS root)
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Change to a different directory (not a collection)
     work_dir = tmp_path / "workdir"
@@ -948,6 +948,37 @@ def test_lookup_config_file_cwd_beats_home_without_vcs(
     project_config.parent.mkdir(parents=True)
     project_config.write_text("config: project")
     assert util.lookup_config_file(filename) == str(project_config)
+
+
+def test_lookup_config_file_collection_beats_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test collection config takes precedence over home config when under home, no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    fake_home = tmp_path / "home"
+    home_config = fake_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    collection_root = fake_home / "collection"
+    collection_config = collection_root / "extensions" / "molecule" / "config.yml"
+    collection_config.parent.mkdir(parents=True)
+    collection_config.write_text("config: collection")
+    (collection_root / "galaxy.yml").write_text(
+        yaml.dump({"name": "test_collection", "namespace": "test_namespace"}),
+    )
+    monkeypatch.chdir(collection_root)
+    util.get_collection_metadata.cache_clear()
+
+    assert util.lookup_config_file(filename) == str(collection_config)
 
 
 def test_lookup_config_file_search_priority_vcs_root_wins(
@@ -1033,7 +1064,7 @@ def test_lookup_config_file_search_priority_collection_over_home(
     collection_config.write_text("config: collection")
 
     # Set up mocks - no VCS root found
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to collection directory
@@ -1066,7 +1097,7 @@ def test_lookup_config_file_not_found(
     work_dir.mkdir()
 
     # Set up mocks - no VCS root, no collection
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to work directory
@@ -1111,7 +1142,7 @@ def test_lookup_config_file_handles_path_filename_extraction(
     monkeypatch.chdir(collection_root)
 
     # Mock find_vcs_root to return empty
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Clear caches
     util.get_collection_metadata.cache_clear()
@@ -1149,7 +1180,7 @@ def test_lookup_config_file_collection_no_extensions_dir(
     home_config.write_text("config: home")
 
     # Set up mocks
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to collection directory
