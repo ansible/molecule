@@ -426,7 +426,8 @@ def test_validate(  # noqa: D103
     # Mock the schema validation function using monkeypatch
     mock_calls = []
 
-    def mock_validate(config_data: dict[str, object]) -> None:
+    def mock_validate(config_data: dict[str, object], driver_name: str | None) -> None:
+        assert driver_name is None
         mock_calls.append(config_data)
 
     monkeypatch.setattr("molecule.model.schema_v3.validate", mock_validate)
@@ -470,6 +471,42 @@ def test_validate_exists_when_validation_fails(  # noqa: D103
 
     msg = f"Failed to validate {config_instance.molecule_file}\n\nvalidation errors"
     assert msg in caplog.text
+
+
+def test_validate_checks_driver_from_cli(
+    caplog: pytest.LogCaptureFixture,
+    config_instance: config.Config,
+) -> None:
+    """Container settings are checked if the command line selects a container driver.
+
+    Args:
+        caplog: pytest fixture for log capture.
+        config_instance: Instance of Config.
+    """
+    config_instance.config_data["platforms"] = [
+        {"name": "instance", "volumes": [{"device_name": "/dev/sdf"}]},  # type: ignore[typeddict-unknown-key]
+    ]
+    config_instance._validate()
+
+    config_instance.command_args = {"driver_name": "docker"}
+    with pytest.raises(SystemExit):
+        config_instance._validate()
+
+    assert "{'device_name': '/dev/sdf'} is not of type 'string'" in caplog.text
+
+
+def test_validate_ignores_driver_from_state_file(config_instance: config.Config) -> None:
+    """A scenario whose driver was changed can still be loaded, for example to destroy it.
+
+    Args:
+        config_instance: Instance of Config.
+    """
+    config_instance.state.change_state("driver", "docker")
+    config_instance.config_data["platforms"] = [
+        {"name": "instance", "volumes": [{"device_name": "/dev/sdf"}]},  # type: ignore[typeddict-unknown-key]
+    ]
+
+    config_instance._validate()
 
 
 def test_molecule_directory() -> None:  # noqa: D103

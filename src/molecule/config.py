@@ -749,7 +749,9 @@ class Config:
         msg = f"Validating schema {self.molecule_file}."
         validation_log.debug(msg)
 
-        errors = schema_v3.validate(self.config_data)
+        # Not self.driver: it can be the driver of an earlier run, and 'destroy' must
+        # still work after the driver in the scenario was changed.
+        errors = schema_v3.validate(self.config_data, self.command_args.get("driver_name"))
         if errors:
             errors_resolved = "\n".join(errors)
             msg = f"Failed to validate {self.molecule_file}\n\n{errors_resolved}"

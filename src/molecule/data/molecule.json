@@ -60,6 +60,25 @@
       "title": "AnsibleModel",
       "type": "object"
     },
+    "ContainerPlatformSettings": {
+      "properties": {
+        "networks": {
+          "items": {
+            "$ref": "#/$defs/platform-network"
+          },
+          "markdownDescription": "Used by docker and podman drivers.",
+          "title": "Networks",
+          "type": "array"
+        },
+        "volumes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Volumes",
+          "type": "array"
+        }
+      }
+    },
     "ContainerRegistryModel": {
       "additionalProperties": false,
       "properties": {
@@ -278,14 +297,6 @@
           ],
           "title": "Network Mode"
         },
-        "networks": {
-          "items": {
-            "$ref": "#/$defs/platform-network"
-          },
-          "markdownDescription": "Used by docker and podman drivers.",
-          "title": "Networks",
-          "type": "array"
-        },
         "pkg_extras": {
           "title": "Pkg Extras",
           "type": "string"
@@ -324,13 +335,6 @@
             "type": "string"
           },
           "title": "Ulimits",
-          "type": "array"
-        },
-        "volumes": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Volumes",
           "type": "array"
         }
       },
@@ -591,6 +595,26 @@
   "$schema": "http://json-schema.org/draft-07/schema",
   "additionalProperties": false,
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "driver": {
+            "properties": {
+              "name": { "enum": ["docker", "podman", "containers"] }
+            },
+            "required": ["name"]
+          }
+        },
+        "required": ["driver"]
+      },
+      "then": {
+        "properties": {
+          "platforms": {
+            "items": { "$ref": "#/$defs/ContainerPlatformSettings" }
+          }
+        }
+      }
+    },
     {
       "else": {
         "required": ["platforms"]

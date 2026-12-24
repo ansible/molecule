@@ -19,9 +19,15 @@
 #  DEALINGS IN THE SOFTWARE.
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 
 from molecule.model import schema_v3
+
+
+if TYPE_CHECKING:
+    from molecule.types import ConfigData
 
 
 @pytest.mark.parametrize(
@@ -53,3 +59,76 @@ def test_platforms_invalid_children(config):  # type: ignore[no-untyped-def]  # 
     # Guards the platforms.items $ref against regressing to an open object:
     # children must be a list, here an int (name set so it is the only fault).
     assert schema_v3.validate(config)
+
+
+@pytest.mark.parametrize(
+    "driver",
+    (None, "default", "molecule-custom", "docker", "podman", "containers"),
+)
+@pytest.mark.parametrize(
+    "settings",
+    (
+        {"volumes": [{"device_name": "/dev/sdf", "ebs": {"volume_size": 20}}]},
+        {"networks": {"private": {}}},
+    ),
+    ids=("block-volume", "network-map"),
+)
+def test_driver_specific_platform_settings(driver: str | None, settings: dict[str, object]) -> None:
+    """Only container drivers require their volume and network formats.
+
+    Args:
+        driver: Name of the driver in the scenario, if any.
+        settings: Platform settings to validate.
+    """
+    config = cast("ConfigData", {"platforms": [{"name": "instance", **settings}]})
+    if driver is not None:
+        config["driver"] = {"name": driver}
+
+    errors = schema_v3.validate(config)
+    if driver in {"docker", "podman", "containers"}:
+        assert len(errors) == 1
+        assert errors[0].startswith(f"$.platforms[0].{next(iter(settings))}")
+    else:
+        assert not errors
+
+
+@pytest.mark.parametrize(
+    ("declared", "override", "valid"),
+    (
+        ("default", None, True),
+        ("default", "default", True),
+        ("default", "molecule-custom", True),
+        ("default", "docker", False),
+        ("default", "podman", False),
+        ("default", "containers", False),
+        ("docker", "default", True),
+        ("docker", "podman", False),
+    ),
+)
+def test_driver_override_platform_settings(
+    declared: str,
+    override: str | None,
+    valid: bool,  # noqa: FBT001
+) -> None:
+    """A driver from the command line gets the container checks too.
+
+    Args:
+        declared: Name of the driver in the scenario.
+        override: Name of the driver from the command line, if any.
+        valid: Whether the platform settings should pass.
+    """
+    config = cast(
+        "ConfigData",
+        {
+            "driver": {"name": declared},
+            "platforms": [{"name": "instance", "volumes": [{"device_name": "/dev/sdf"}]}],
+        },
+    )
+
+    errors = schema_v3.validate(config, override)
+
+    if valid:
+        assert not errors
+    else:
+        assert len(errors) == 1
+        assert errors[0].startswith("$.platforms[0].volumes[0]")
