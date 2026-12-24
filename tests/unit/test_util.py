@@ -26,9 +26,11 @@ from __future__ import annotations
 import binascii
 import logging
 import os
+import sys
 import tempfile
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -841,7 +843,7 @@ def test_lookup_config_file_found_in_collection_extensions(
     monkeypatch.chdir(collection_root)
 
     # Mock find_vcs_root to return empty (no VCS root)
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Clear caches
     util.get_collection_metadata.cache_clear()
@@ -876,7 +878,7 @@ def test_lookup_config_file_found_in_home_directory(
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Mock find_vcs_root to return empty (no VCS root)
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Change to a different directory (not a collection)
     work_dir = tmp_path / "workdir"
@@ -890,6 +892,465 @@ def test_lookup_config_file_found_in_home_directory(
 
     assert result == str(config_file)
     assert "Found config file" in caplog.text
+
+
+def test_lookup_config_file_found_in_cwd_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test lookup_config_file finds project config in cwd when there is no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    project = tmp_path / "project"
+    config_file = project / ".config" / "molecule" / "config.yml"
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text("config: project")
+    subdir = project / "sub"
+    subdir.mkdir()
+    # ancestor walk requires trusted (not group-writable) dirs: do not depend on the umask
+    for trusted in (project, config_file.parent.parent, config_file.parent):
+        trusted.chmod(0o755)
+    config_file.chmod(0o644)
+    util.get_collection_metadata.cache_clear()
+
+    for cwd in (project, subdir):
+        monkeypatch.chdir(cwd)
+        assert util.lookup_config_file(".config/molecule/config.yml") == str(config_file)
+
+
+def test_lookup_config_file_cwd_beats_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test project config takes precedence over home config, home is the fallback.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    fake_home = tmp_path / "home"
+    home_config = fake_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    util.get_collection_metadata.cache_clear()
+    assert util.lookup_config_file(filename) == str(home_config)
+
+    project_config = project / filename
+    project_config.parent.mkdir(parents=True)
+    project_config.write_text("config: project")
+    assert util.lookup_config_file(filename) == str(project_config)
+
+
+def test_lookup_config_file_collection_beats_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test collection config takes precedence over home config when under home, no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    fake_home = tmp_path / "home"
+    home_config = fake_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    collection_root = fake_home / "collection"
+    collection_config = collection_root / "extensions" / "molecule" / "config.yml"
+    collection_config.parent.mkdir(parents=True)
+    collection_config.write_text("config: collection")
+    (collection_root / "galaxy.yml").write_text(
+        yaml.dump({"name": "test_collection", "namespace": "test_namespace"}),
+    )
+    monkeypatch.chdir(collection_root)
+    util.get_collection_metadata.cache_clear()
+
+    assert util.lookup_config_file(filename) == str(collection_config)
+
+
+def test_lookup_config_file_collection_beats_symlinked_home_without_vcs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test collection config beats home config when HOME is a symlink, no VCS root.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    filename = ".config/molecule/config.yml"
+    real_home = tmp_path / "real_home"
+    home_config = real_home / filename
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text("config: home")
+    linked_home = tmp_path / "linked_home"
+    try:
+        linked_home.symlink_to(real_home, target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover
+        pytest.skip("symlinks are not available on this platform")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: linked_home)
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+
+    collection_root = real_home / "collection"
+    collection_config = collection_root / "extensions" / "molecule" / "config.yml"
+    collection_config.parent.mkdir(parents=True)
+    collection_config.write_text("config: collection")
+    (collection_root / "galaxy.yml").write_text(
+        yaml.dump({"name": "test_collection", "namespace": "test_namespace"}),
+    )
+    monkeypatch.chdir(collection_root)
+    util.get_collection_metadata.cache_clear()
+
+    assert util.lookup_config_file(filename) == str(collection_config)
+
+
+def _fake_stat_for(
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[Path, tuple[int, int]],
+    *,
+    gid: int = 1000,
+) -> None:
+    """Make Path.stat report (mode, uid) for given directories and pretend uid is 1000.
+
+    The .config and .config/molecule subdirectories and the config file of each given
+    directory are reported as trusted (0o755/0o644, uid 1000) unless listed explicitly.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        overrides: Mapping of directory to (st_mode, st_uid).
+        gid: Group id reported for every overridden entry.
+    """
+    real_stat = Path.stat
+    overrides = {
+        **{
+            sub: (0o100644 if sub.name == "config.yml" else 0o40755, 1000)
+            for directory in overrides
+            for sub in (
+                directory / ".config",
+                directory / ".config" / "molecule",
+                directory / ".config" / "molecule" / "config.yml",
+            )
+        },
+        **overrides,
+    }
+
+    def fake_stat(self: Path, **kwargs: object) -> object:
+        if self in overrides:
+            real_stat(self)  # a missing entry must stay missing (is_file uses Path.stat)
+            mode, uid = overrides[self]
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+        return real_stat(self, **kwargs)  # type: ignore[arg-type]
+
+    # by default the group is shared with another user, so group-write is never trusted
+    monkeypatch.setitem(
+        sys.modules,
+        "grp",
+        SimpleNamespace(getgrgid=lambda _gid: SimpleNamespace(gr_mem=["me", "other"])),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "pwd",
+        SimpleNamespace(
+            getpwuid=lambda _uid: SimpleNamespace(pw_name="me"),
+            getpwall=list,
+        ),
+    )
+    monkeypatch.setattr("molecule.util.os.getuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+
+def _setup_ancestor_walk(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, str]:
+    """Create tmp_path/shared/project/sub with config in shared and project.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+
+    Returns:
+        Tuple of shared dir, project dir, cwd and config filename.
+    """
+    filename = ".config/molecule/config.yml"
+    shared = tmp_path / "shared"
+    project = shared / "project"
+    cwd = project / "sub"
+    cwd.mkdir(parents=True)
+    for directory in (shared, project):
+        (directory / filename).parent.mkdir(parents=True)
+        (directory / filename).write_text(f"config: {directory.name}")
+    monkeypatch.setattr("molecule.util.Path.home", lambda: tmp_path / "nohome")
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
+    monkeypatch.setattr("molecule.util.get_collection_metadata", lambda: (None, None))
+    monkeypatch.chdir(cwd)
+    return shared, project, cwd, filename
+
+
+@pytest.mark.parametrize(
+    ("mode", "uid", "expected"),
+    (
+        pytest.param(0o40777, 1000, "project", id="world-writable"),
+        pytest.param(0o40775, 1000, "project", id="group-writable"),
+        pytest.param(0o40755, 4242, "project", id="foreign-owned"),
+        pytest.param(0o40755, 1000, "shared", id="trusted-own"),
+        pytest.param(0o40755, 0, "shared", id="trusted-root"),
+    ),
+)
+def test_lookup_config_file_skips_untrusted_ancestors(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: int,
+    uid: int,
+    expected: str,
+) -> None:
+    """Test the ancestor walk stops at world-writable or foreign-owned ancestors.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        mode: st_mode reported for the nearer ancestor's parent (shared).
+        uid: Owner reported for shared.
+        expected: Name of the directory whose config must be found after removing project's.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (project / filename).unlink()
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (mode, uid)},
+    )
+    found = util.lookup_config_file(filename)
+    if expected == "shared":
+        assert found == str(shared / filename)
+    else:
+        assert found is None
+
+
+@pytest.mark.parametrize(
+    ("subdir", "mode", "uid"),
+    (
+        pytest.param(".config", 0o40775, 1000, id="config-group-writable"),
+        pytest.param(".config", 0o40777, 1000, id="config-world-writable"),
+        pytest.param(".config", 0o40755, 4242, id="config-foreign-owned"),
+        pytest.param(".config/molecule", 0o40775, 1000, id="molecule-group-writable"),
+        pytest.param(".config/molecule", 0o40755, 4242, id="molecule-foreign-owned"),
+    ),
+)
+def test_lookup_config_file_skips_ancestor_with_untrusted_config_subtree(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    subdir: str,
+    mode: int,
+    uid: int,
+) -> None:
+    """Test a trusted ancestor is skipped when its .config subtree is writable by others.
+
+    The walk continues, so a trusted ancestor higher up is still found.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        subdir: Subdirectory of project reported as untrusted.
+        mode: st_mode reported for the subdirectory.
+        uid: Owner reported for the subdirectory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o40755, 1000), project / subdir: (mode, uid)},
+    )
+    assert util.lookup_config_file(filename) == str(shared / filename)
+    (shared / filename).unlink()
+    assert util.lookup_config_file(filename) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "uid", "expected_shared"),
+    (
+        pytest.param(0o100664, 1000, False, id="file-group-writable"),
+        pytest.param(0o100666, 1000, False, id="file-world-writable"),
+        pytest.param(0o100644, 4242, False, id="file-foreign-owned"),
+        pytest.param(0o100644, 1000, True, id="file-trusted-own"),
+        pytest.param(0o100644, 0, True, id="file-trusted-root"),
+    ),
+)
+def test_lookup_config_file_skips_ancestor_with_untrusted_config_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: int,
+    uid: int,
+    expected_shared: bool,  # noqa: FBT001
+) -> None:
+    """Test an ancestor config file writable by others or foreign-owned is skipped.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        mode: st_mode reported for the nearer ancestor's config file.
+        uid: Owner reported for that file.
+        expected_shared: Whether the file is accepted (else the one higher up is found).
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o40755, 1000), project / filename: (mode, uid)},
+    )
+    expected = project if expected_shared else shared
+    assert util.lookup_config_file(filename) == str(expected / filename)
+
+
+def test_lookup_config_file_cwd_config_file_mode_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test the config file in cwd is used regardless of its mode (user chose to run there).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    _shared, _project, cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (cwd / filename).parent.mkdir(parents=True)
+    (cwd / filename).write_text("config: cwd")
+    _fake_stat_for(monkeypatch, {cwd: (0o40755, 1000), cwd / filename: (0o100666, 4242)})
+    assert util.lookup_config_file(filename) == str(cwd / filename)
+
+
+@pytest.mark.parametrize(
+    ("members", "primary_users", "expected_private"),
+    (
+        pytest.param([], [], True, id="empty-group"),
+        pytest.param(["me"], [], True, id="only-me"),
+        pytest.param(["me", "other"], [], False, id="other-member"),
+        pytest.param([], ["other"], False, id="other-primary-user"),
+    ),
+)
+def test_lookup_config_file_private_group_writable_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    members: list[str],
+    primary_users: list[str],
+    expected_private: bool,  # noqa: FBT001
+) -> None:
+    """Test group-writable (0o775/0o664) entries are trusted only for private groups (umask 002).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        members: Supplementary members of the group.
+        primary_users: Other users having the group as primary group.
+        expected_private: Whether the project's config is found (else the walk stops at project).
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {
+            project: (0o40775, 1000),
+            shared: (0o40755, 1000),
+            project / ".config": (0o40775, 1000),
+            project / ".config" / "molecule": (0o40775, 1000),
+            project / filename: (0o100664, 1000),
+        },
+    )
+    fake_grp = SimpleNamespace(getgrgid=lambda _gid: SimpleNamespace(gr_mem=members))
+    fake_pwd = SimpleNamespace(
+        getpwuid=lambda _uid: SimpleNamespace(pw_name="me"),
+        getpwall=lambda: [
+            SimpleNamespace(pw_name=name, pw_gid=1000) for name in ["me", *primary_users]
+        ],
+    )
+    monkeypatch.setitem(sys.modules, "grp", fake_grp)
+    monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
+    # an untrusted (shared-group-writable) project directory stops the walk entirely
+    expected = str(project / filename) if expected_private else None
+    assert util.lookup_config_file(filename) == expected
+
+
+def test_lookup_config_file_group_writable_without_grp_module_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test group-writable entries are untrusted when group info is unavailable.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(monkeypatch, {project: (0o40775, 1000), shared: (0o40755, 1000)})
+    monkeypatch.setitem(sys.modules, "grp", None)  # makes "import grp" raise ImportError
+    assert util.lookup_config_file(filename) is None
+
+
+def test_lookup_config_file_untrusted_ancestor_blocks_those_above(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test a trusted ancestor is found while an untrusted one above it is not.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(
+        monkeypatch,
+        {project: (0o40755, 1000), shared: (0o41777, 4242)},
+    )
+    assert util.lookup_config_file(filename) == str(project / filename)
+    (project / filename).unlink()
+    assert util.lookup_config_file(filename) is None
+
+
+def test_lookup_config_file_cwd_always_searched(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test cwd is searched even when it looks untrusted (the user chose to run there).
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    _shared, _project, cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (cwd / filename).parent.mkdir(parents=True)
+    (cwd / filename).write_text("config: cwd")
+    _fake_stat_for(monkeypatch, {cwd: (0o40777, 4242)})
+    assert util.lookup_config_file(filename) == str(cwd / filename)
+
+
+def test_lookup_config_file_trusted_ancestor_precedence_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Test the nearest trusted ancestor still wins over farther ones.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    _fake_stat_for(monkeypatch, {project: (0o40755, 1000), shared: (0o40755, 1000)})
+    assert util.lookup_config_file(filename) == str(project / filename)
 
 
 def test_lookup_config_file_search_priority_vcs_root_wins(
@@ -975,7 +1436,7 @@ def test_lookup_config_file_search_priority_collection_over_home(
     collection_config.write_text("config: collection")
 
     # Set up mocks - no VCS root found
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to collection directory
@@ -1008,7 +1469,7 @@ def test_lookup_config_file_not_found(
     work_dir.mkdir()
 
     # Set up mocks - no VCS root, no collection
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to work directory
@@ -1053,7 +1514,7 @@ def test_lookup_config_file_handles_path_filename_extraction(
     monkeypatch.chdir(collection_root)
 
     # Mock find_vcs_root to return empty
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
 
     # Clear caches
     util.get_collection_metadata.cache_clear()
@@ -1091,7 +1552,7 @@ def test_lookup_config_file_collection_no_extensions_dir(
     home_config.write_text("config: home")
 
     # Set up mocks
-    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default=None: "~")  # noqa: ARG005
+    monkeypatch.setattr("molecule.util.find_vcs_root", lambda default="": default)
     monkeypatch.setattr("molecule.util.Path.home", lambda: fake_home)
 
     # Change to collection directory

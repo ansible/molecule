@@ -25,6 +25,7 @@ import fnmatch
 import logging
 import os
 import re
+import stat
 import sys
 import tempfile
 
@@ -591,6 +592,82 @@ def find_vcs_root(
     return default
 
 
+def _is_private_group(gid: int, username: str) -> bool:
+    """Tell whether a group has no member other than the given user.
+
+    Args:
+        gid: Numeric group id.
+        username: The only user allowed to belong to the group.
+
+    Returns:
+        True for a user-private group; False if another user belongs to it or it cannot be
+        determined (no grp/pwd modules, unknown group).
+    """
+    try:
+        import grp  # noqa: PLC0415
+        import pwd  # noqa: PLC0415
+    except ImportError:  # pragma: no cover
+        return False
+    try:
+        members = set(grp.getgrgid(gid).gr_mem)
+        members.update(user.pw_name for user in pwd.getpwall() if user.pw_gid == gid)
+    except (KeyError, OSError):
+        return False
+    return members <= {username}
+
+
+def _is_trusted_config_entry(path: Path) -> bool:
+    """Tell whether a file or directory is safe to read project config from.
+
+    An entry is trusted when it is owned by the current user or root and is not world-writable
+    nor group-writable, except that group-write is accepted when the group has no member other
+    than the current user (user-private groups, e.g. umask 002). Without POSIX ownership
+    information (Windows) every entry is trusted, preserving the previous behavior.
+
+    Args:
+        path: File or directory to check.
+
+    Returns:
+        False if another local user could have planted or modified the entry.
+    """
+    if not hasattr(os, "getuid"):
+        return True
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    if info.st_uid not in (os.getuid(), 0) or info.st_mode & stat.S_IWOTH:
+        return False
+    if not info.st_mode & stat.S_IWGRP:
+        return True
+    try:
+        import pwd  # noqa: PLC0415
+
+        username = pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return False
+    return _is_private_group(info.st_gid, username)
+
+
+def _is_trusted_config_path(directory: Path, filename: str) -> bool:
+    """Tell whether every entry leading from a directory to a config file is trusted.
+
+    Args:
+        directory: Directory the config file name is relative to.
+        filename: Config file name, possibly with subdirectories.
+
+    Returns:
+        False if any intermediate directory (e.g. .config, .config/molecule) or the config
+        file itself is untrusted.
+    """
+    current = directory
+    for part in Path(filename).parts:
+        current /= part
+        if not _is_trusted_config_entry(current):
+            return False
+    return True
+
+
 def lookup_config_file(filename: str) -> str | None:
     """Return config file PATH.
 
@@ -600,8 +677,35 @@ def lookup_config_file(filename: str) -> str | None:
     Returns:
         Path to config file or None if not found.
     """
-    # project root
-    search_paths = [Path(find_vcs_root(default="~")) / filename]
+    search_paths: list[Path] = []
+
+    # project root (VCS root)
+    vcs_root = find_vcs_root(default="")
+    root = Path(vcs_root).expanduser() if vcs_root else None
+    if root:
+        search_paths.append(root / filename)
+
+    # current working directory and its ancestors (up to the VCS root if any),
+    # so projects without a VCS directory are still supported. The home directory
+    # is left to the final fallback so the collection config keeps precedence.
+    # cwd is always searched (the user chose to run there), but the walk stops at the
+    # first ancestor that is group/world-writable or owned by another user (e.g. /tmp),
+    # and ancestor candidates whose own subdirectories (e.g. .config/molecule) or config
+    # file are untrusted are skipped, so config planted by another local user is never picked up.
+    home = Path.home()
+    # compare resolved paths: HOME may be spelled through a symlink while cwd is physical
+    resolved_home = home.resolve()
+    resolved_root = root.resolve() if root else None
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        if directory.resolve() == resolved_home and directory.resolve() != resolved_root:
+            break
+        if directory != cwd and not _is_trusted_config_entry(directory):
+            break
+        if directory == cwd or _is_trusted_config_path(directory, filename):
+            search_paths.append(directory / filename)
+        if resolved_root and directory.resolve() == resolved_root:
+            break
 
     # collection path
     collection_dir, _ = get_collection_metadata()
@@ -609,7 +713,7 @@ def lookup_config_file(filename: str) -> str | None:
         search_paths.append(Path(collection_dir / MOLECULE_COLLECTION_ROOT / Path(filename).name))
 
     # home directory
-    search_paths.append(Path.home() / filename)
+    search_paths.append(home / filename)
 
     for path in search_paths:
         if path.is_file():
