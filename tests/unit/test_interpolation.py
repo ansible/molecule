@@ -81,6 +81,30 @@ def test_interpolate_with_empty_and_default_value(_instance):  # type: ignore[no
     assert _instance.interpolate("ok ${BAR-def}") == "ok "
 
 
+@pytest.mark.parametrize(
+    ("string", "expected"),
+    (
+        ("$FOO-bar", "foo-bar"),
+        ("$FOO:-bar", "foo:-bar"),
+        ("$missing-bar", "-bar"),
+        ("name: $FOO-bar\nimage: ${missing:-def}:1", "name: foo-bar\nimage: def:1"),
+    ),
+)
+def test_interpolate_without_braces_keeps_following_text(
+    _instance: interpolation.Interpolator,  # noqa: PT019
+    string: str,
+    expected: str,
+) -> None:
+    """Test that only the braced syntax reads a default value.
+
+    Args:
+        _instance: An Interpolator with a mocked environment.
+        string: The string to interpolate.
+        expected: The string after interpolation.
+    """
+    assert _instance.interpolate(string) == expected
+
+
 def test_interpolate_interpolates_MOLECULE_strings(_instance):  # type: ignore[no-untyped-def]  # noqa: ANN201, PT019, N802, D103
     assert _instance.interpolate("$MOLECULE_SCENARIO_NAME") == "default"
 
