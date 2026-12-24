@@ -477,7 +477,12 @@ def test_validate_checks_driver_from_cli(
     caplog: pytest.LogCaptureFixture,
     config_instance: config.Config,
 ) -> None:
-    """Container settings are checked if the command line selects a container driver."""
+    """Container settings are checked if the command line selects a container driver.
+
+    Args:
+        caplog: pytest fixture for log capture.
+        config_instance: Instance of Config.
+    """
     config_instance.config_data["platforms"] = [
         {"name": "instance", "volumes": [{"device_name": "/dev/sdf"}]},  # type: ignore[typeddict-unknown-key]
     ]
@@ -491,7 +496,11 @@ def test_validate_checks_driver_from_cli(
 
 
 def test_validate_ignores_driver_from_state_file(config_instance: config.Config) -> None:
-    """A scenario whose driver was changed can still be loaded, for example to destroy it."""
+    """A scenario whose driver was changed can still be loaded, for example to destroy it.
+
+    Args:
+        config_instance: Instance of Config.
+    """
     config_instance.state.change_state("driver", "docker")
     config_instance.config_data["platforms"] = [
         {"name": "instance", "volumes": [{"device_name": "/dev/sdf"}]},  # type: ignore[typeddict-unknown-key]

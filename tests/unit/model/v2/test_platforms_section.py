@@ -63,7 +63,7 @@ def test_platforms_invalid_children(config):  # type: ignore[no-untyped-def]  # 
 
 @pytest.mark.parametrize(
     "driver",
-    (None, "default", "molecule-hetznercloud", "docker", "podman", "containers"),
+    (None, "default", "molecule-custom", "docker", "podman", "containers"),
 )
 @pytest.mark.parametrize(
     "settings",
@@ -74,7 +74,12 @@ def test_platforms_invalid_children(config):  # type: ignore[no-untyped-def]  # 
     ids=("block-volume", "network-map"),
 )
 def test_driver_specific_platform_settings(driver: str | None, settings: dict[str, object]) -> None:
-    """Only container drivers require their volume and network formats."""
+    """Only container drivers require their volume and network formats.
+
+    Args:
+        driver: Name of the driver in the scenario, if any.
+        settings: Platform settings to validate.
+    """
     config = cast("ConfigData", {"platforms": [{"name": "instance", **settings}]})
     if driver is not None:
         config["driver"] = {"name": driver}
@@ -92,7 +97,7 @@ def test_driver_specific_platform_settings(driver: str | None, settings: dict[st
     (
         ("default", None, True),
         ("default", "default", True),
-        ("default", "molecule-hetznercloud", True),
+        ("default", "molecule-custom", True),
         ("default", "docker", False),
         ("default", "podman", False),
         ("default", "containers", False),
@@ -105,7 +110,13 @@ def test_driver_override_platform_settings(
     override: str | None,
     valid: bool,  # noqa: FBT001
 ) -> None:
-    """A driver from the command line gets the container checks too."""
+    """A driver from the command line gets the container checks too.
+
+    Args:
+        declared: Name of the driver in the scenario.
+        override: Name of the driver from the command line, if any.
+        valid: Whether the platform settings should pass.
+    """
     config = cast(
         "ConfigData",
         {
