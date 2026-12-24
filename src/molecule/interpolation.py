@@ -91,9 +91,11 @@ class TemplateWithDefaults(string.Template):
 
     Attributes:
         idpattern: Replacement pattern for base Template class.
+        braceidpattern: Like idpattern, for names in braces, where a default can follow.
     """
 
-    idpattern = r"[_a-z][_a-z0-9]*(?::?-[^}]+)?"
+    idpattern = r"[_a-z][_a-z0-9]*"
+    braceidpattern = r"[_a-z][_a-z0-9]*(?::?-[^}]+)?"
 
     # pylint: disable=too-many-return-statements  # pylint: disable=useless-suppression
     def substitute(  # type: ignore[override]  # pylint: disable=arguments-differ
