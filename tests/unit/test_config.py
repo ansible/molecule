@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -29,6 +30,7 @@ import pytest
 
 from molecule import config, platforms, scenario, state, util
 from molecule.dependency import ansible_galaxy, shell
+from molecule.exceptions import ConfigLoadError
 from molecule.provisioner import ansible
 from molecule.verifier.ansible import Ansible as AnsibleVerifier
 
@@ -478,6 +480,46 @@ def test_molecule_directory() -> None:  # noqa: D103
 
 def test_molecule_file() -> None:  # noqa: D103
     assert config.molecule_file("/foo/bar") == "/foo/bar/molecule.yml"
+
+
+@pytest.mark.parametrize(
+    ("value", "type_name"),
+    (("13", "int"), ("1.10", "float"), ("true", "bool"), ("", "NoneType")),
+)
+def test_set_env_from_file_rejects_value_that_is_not_a_string(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    value: str,
+    type_name: str,
+) -> None:
+    """Test that the error names the file, the variable and the type for os.environ.
+
+    Args:
+        monkeypatch: Pytest fixture that restores the environment.
+        tmp_path: Path to a temporary directory.
+        value: Value without quotes in the env file.
+        type_name: Type that YAML gives to the value.
+    """
+    monkeypatch.setenv("FOO", "bar")
+    env_file = tmp_path / ".env.yml"
+    env_file.write_text(f"FOO: {value}\n")
+    message = f"Unable to load '{env_file}': the value of 'FOO' must be a string, not {type_name}."
+
+    with pytest.raises(ConfigLoadError, match=re.escape(message)):
+        config.set_env_from_file(os.environ, str(env_file))
+
+
+def test_set_env_from_file_keeps_integer_in_dictionary(tmp_path: Path) -> None:
+    """Test that a plain dictionary, as the from_yaml filter uses, takes an integer.
+
+    Args:
+        tmp_path: Path to a temporary directory.
+    """
+    contents: dict[str, Any] = {"FOO": 13}
+    env_file = tmp_path / ".env.yml"
+    env_file.write_text(util.safe_dump(contents))
+
+    assert config.set_env_from_file({}, str(env_file)) == contents
 
 
 def test_set_env_from_file(config_instance: config.Config) -> None:  # noqa: D103

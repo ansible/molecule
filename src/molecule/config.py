@@ -38,6 +38,7 @@ from molecule.app import get_app
 from molecule.constants import DEFAULT_CONFIG, ENV_VAR_CONFIG_MAPPING, MOLECULE_COLLECTION_ROOT
 from molecule.data import __file__ as data_module
 from molecule.dependency import ansible_galaxy, shell
+from molecule.exceptions import ConfigLoadError
 from molecule.model import schema_v3
 from molecule.provisioner import ansible
 from molecule.util import boolean, sysexit_with_message
@@ -794,12 +795,26 @@ def set_env_from_file(
 
     Returns:
         The combined set of environment variables.
+
+    Raises:
+        ConfigLoadError: when env only takes strings and a value in the file is not a string.
+        TypeError: when env does not take a key from the file.
     """
     if env_file and os.path.exists(env_file):  # noqa: PTH110
         env = copy.copy(env)
         d = util.safe_load_file(env_file)
         for k, v in d.items():
-            env[k] = v
+            try:
+                env[k] = v
+            except TypeError as exc:
+                if not isinstance(k, str) or isinstance(v, str):
+                    raise
+                # str() would be wrong here, YAML has already read 1.10 as 1.1 and 0644 as 420
+                msg = (
+                    f"Unable to load '{env_file}': the value of '{k}' must be a string, "
+                    f"not {type(v).__name__}. Put quotes around the value."
+                )
+                raise ConfigLoadError(msg) from exc
 
         return env
 
