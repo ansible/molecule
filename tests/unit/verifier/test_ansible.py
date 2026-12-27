@@ -8,6 +8,7 @@ import os
 import pytest
 
 from molecule import config
+from molecule.exceptions import ScenarioFailureError
 from molecule.verifier import ansible
 
 
@@ -108,6 +109,45 @@ def test_ansible_execute(caplog, _patched_ansible_verify, _instance, monkeypatch
         _instance.execute()
 
     _patched_ansible_verify.assert_called_once_with(None)
+
+
+@pytest.mark.parametrize(
+    "molecule_data",
+    (
+        {"ansible": {"playbooks": {"verify": "guard.yml"}}},
+        {"ansible": {"playbooks": {"verify": "verify.yml"}}},
+        {"provisioner": {"playbooks": {"verify": "legacy.yml"}}},
+    ),
+)
+def test_missing_configured_verify_playbook(config_instance: config.Config) -> None:
+    """A missing verification file specified by the user fails the scenario.
+
+    Args:
+        config_instance: Scenario with an explicit verify playbook.
+    """
+    results = config_instance.scenario.results
+    results.add_action_result("verify")
+    playbook = config_instance.config_data["ansible"]["playbooks"]["verify"]
+
+    with pytest.raises(ScenarioFailureError) as exc:
+        ansible.Ansible(config_instance).execute()
+
+    assert playbook in str(exc.value)
+    assert results.last_action_summary.state == "failed"
+
+
+def test_missing_default_verify_playbook(config_instance: config.Config) -> None:
+    """The implicit verify.yml remains optional.
+
+    Args:
+        config_instance: Scenario without an explicit verify playbook.
+    """
+    results = config_instance.scenario.results
+    results.add_action_result("verify")
+
+    ansible.Ansible(config_instance).execute()
+
+    assert results.last_action_summary.state == "missing"
 
 
 def test_execute_does_not_execute(  # type: ignore[no-untyped-def]  # noqa: ANN201, D103
