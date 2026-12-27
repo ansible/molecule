@@ -123,6 +123,7 @@ class Config:
         self.args: MoleculeArgs = args if args is not None else {}
         self.command_args: CommandArgs = command_args if command_args is not None else {}
         self.ansible_args = ansible_args
+        self.configured_verify_playbook: str | None = None
         self.config_data = self._get_config()
         self._action: str | None = None
         self._run_uuid = str(uuid4())
@@ -601,6 +602,14 @@ class Config:
 
         # Step 5: Migrate user config (legacy keys -> new ansible section)
         migrated_user_config = self._migrate_user_config(merged_user_config)
+
+        # Once defaults are merged, an explicit verify.yml is indistinguishable
+        # from the optional default.
+        match migrated_user_config:
+            case {"ansible": {"playbooks": {"verify": str() as path}}}:
+                self.configured_verify_playbook = path
+            case _:
+                self.configured_verify_playbook = None
 
         # Step 6: Merge the migrated user config on top of defaults
         return util.merge_dicts(  # type: ignore[type-var]

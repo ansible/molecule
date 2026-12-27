@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, cast
 
 from molecule import logger, util
 from molecule.api import Verifier
+from molecule.exceptions import ScenarioFailureError
 from molecule.reporting.definitions import CompletionState
 
 
@@ -87,6 +88,9 @@ class Ansible(Verifier):
 
         Args:
             action_args: list of arguments to be passed.
+
+        Raises:
+            ScenarioFailureError: If a configured verify playbook is missing.
         """
         if not self.enabled:
             msg = "Skipping, verifier is disabled."
@@ -97,6 +101,12 @@ class Ansible(Verifier):
         if self._config.provisioner:
             # Check if verify playbook exists before calling provisioner
             if not self._config.provisioner.playbooks.verify:
+                playbook = self._config.configured_verify_playbook
+                if not action_args and playbook:
+                    msg = f"Configured verify playbook not found: {playbook}"
+                    self._config.scenario.results.add_completion(CompletionState.failed(note=msg))
+                    raise ScenarioFailureError(message=msg)
+
                 note = f"Remove from {self._config.subcommand}_sequence to suppress"
                 message = "Missing playbook"
                 self._config.scenario.results.add_completion(
