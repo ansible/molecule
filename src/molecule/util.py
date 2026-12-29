@@ -668,6 +668,21 @@ def _is_trusted_config_path(directory: Path, filename: str) -> bool:
     return True
 
 
+def _warn_skipped_config(candidate: Path, reason: str) -> None:
+    """Log a warning when an untrusted location skipped a config file that exists.
+
+    Args:
+        candidate: Config file path that was skipped.
+        reason: Why the location was not trusted.
+    """
+    if candidate.is_file():
+        LOG.warning(
+            "Ignoring config file %s: %s. Fix the permissions or move the project to use it.",
+            candidate,
+            reason,
+        )
+
+
 def lookup_config_file(filename: str) -> str | None:
     """Return config file PATH.
 
@@ -701,9 +716,19 @@ def lookup_config_file(filename: str) -> str | None:
         if directory.resolve() == resolved_home and directory.resolve() != resolved_root:
             break
         if directory != cwd and not _is_trusted_config_entry(directory):
+            _warn_skipped_config(
+                directory / filename,
+                f"directory {directory} is owned by another user or writable by other users",
+            )
             break
         if directory == cwd or _is_trusted_config_path(directory, filename):
             search_paths.append(directory / filename)
+        else:
+            _warn_skipped_config(
+                directory / filename,
+                f"a config subdirectory or the config file under {directory} is owned by "
+                "another user or writable by other users",
+            )
         if resolved_root and directory.resolve() == resolved_root:
             break
 

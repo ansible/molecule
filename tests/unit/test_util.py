@@ -1812,3 +1812,49 @@ def test_boolean_with_default(input_value: object, default_value: bool, expected
         expected: The expected boolean result.
     """
     assert util.boolean(input_value, default=default_value) is expected
+
+
+def test_lookup_config_file_warns_when_untrusted_ancestor_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a warning names the skipped ancestor when it holds a config file.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        caplog: pytest fixture capturing log records.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (project / filename).unlink()
+    _fake_stat_for(monkeypatch, {project: (0o40755, 1000), shared: (0o40755, 4242)})
+    with caplog.at_level(logging.WARNING, logger="molecule.util"):
+        found = util.lookup_config_file(filename)
+    assert found is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(shared / filename) in warnings[0]
+    assert "another user" in warnings[0]
+
+
+def test_lookup_config_file_silent_when_untrusted_ancestor_has_no_config(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test no warning is logged when a skipped ancestor has no config file.
+
+    Args:
+        monkeypatch: pytest fixture for patching.
+        tmp_path: pytest fixture for temporary directory.
+        caplog: pytest fixture capturing log records.
+    """
+    shared, project, _cwd, filename = _setup_ancestor_walk(monkeypatch, tmp_path)
+    (project / filename).unlink()
+    (shared / filename).unlink()
+    _fake_stat_for(monkeypatch, {project: (0o40755, 1000), shared: (0o40755, 4242)})
+    with caplog.at_level(logging.WARNING, logger="molecule.util"):
+        found = util.lookup_config_file(filename)
+    assert found is None
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
