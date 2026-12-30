@@ -166,3 +166,40 @@ check-command-02: ok=2    changed=1    unreachable=0    failed=0
         "* [check-command-01] => Idempotence test",
         "* [check-command-02] => Idempotence test",
     ]
+
+
+def test_non_idempotent_tasks_handler(  # noqa: D103
+    _instance: idempotence.Idempotence,  # noqa: PT019
+) -> None:
+    output = """
+PLAY [Converge] ****************************************************************
+
+TASK [Test task] ***************************************************************
+changed: [check-command-01]
+
+RUNNING HANDLER [some handler] *************************************************
+changed: [check-command-01]
+changed: [check-command-02]
+
+RUNNING HANDLER [idempotent handler] *******************************************
+ok: [check-command-01]
+
+RUNNING HANDLER [my_role : restart service] ************************************
+changed: [check-command-01]
+
+TASK [Follow-up task] **********************************************************
+changed: [check-command-01]
+
+PLAY RECAP *********************************************************************
+check-command-01 : ok=5    changed=4    unreachable=0    failed=0
+check-command-02 : ok=1    changed=1    unreachable=0    failed=0
+"""
+    result = _instance._non_idempotent_tasks(output)
+
+    assert result == [
+        "* [check-command-01] => Test task",
+        "* [check-command-01] => some handler",
+        "* [check-command-02] => some handler",
+        "* [check-command-01] => my_role : restart service",
+        "* [check-command-01] => Follow-up task",
+    ]
