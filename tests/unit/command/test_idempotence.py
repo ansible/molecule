@@ -203,4 +203,3 @@ check-command-02 : ok=1    changed=1    unreachable=0    failed=0
         "* [check-command-01] => my_role : restart service",
         "* [check-command-01] => Follow-up task",
     ]
-
